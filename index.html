@@ -1,0 +1,533 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Neon Brick Breaker</title>
+    <style>
+        :root {
+            --bg-color: #1a1a2e;
+            --primary-color: #0f3460;
+            --accent-color: #e94560;
+            --text-color: #ffffff;
+            --paddle-color: #00fff5;
+        }
+
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background-color: var(--bg-color);
+            color: var(--text-color);
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            min-height: 100vh;
+            margin: 0;
+            overflow: hidden;
+        }
+
+        /* UI Layout */
+        #app-container {
+            display: flex;
+            gap: 20px;
+            padding: 20px;
+            max-width: 1200px;
+        }
+
+        .panel {
+            background: rgba(255, 255, 255, 0.05);
+            backdrop-filter: blur(10px);
+            border-radius: 15px;
+            padding: 20px;
+            box-shadow: 0 8px 32px 0 rgba(0, 0, 0, 0.37);
+            border: 1px solid rgba(255, 255, 255, 0.1);
+        }
+
+        /* Login Screen */
+        #login-screen {
+            text-align: center;
+            position: absolute;
+            z-index: 100;
+            background: var(--bg-color);
+            width: 100%;
+            height: 100%;
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+        }
+
+        input {
+            padding: 12px;
+            font-size: 16px;
+            border-radius: 8px;
+            border: none;
+            margin-bottom: 15px;
+            width: 200px;
+            text-align: center;
+        }
+
+        button {
+            padding: 12px 30px;
+            font-size: 18px;
+            background-color: var(--accent-color);
+            color: white;
+            border: none;
+            border-radius: 8px;
+            cursor: pointer;
+            transition: transform 0.2s;
+            font-weight: bold;
+        }
+
+        button:hover {
+            transform: scale(1.05);
+            background-color: #ff6b81;
+        }
+
+        /* Game Area */
+        #game-wrapper {
+            position: relative;
+        }
+
+        canvas {
+            background: #16213e;
+            border-radius: 10px;
+            box-shadow: 0 0 20px rgba(0, 255, 245, 0.1);
+        }
+
+        #score-board {
+            position: absolute;
+            top: 10px;
+            left: 10px;
+            font-size: 18px;
+            font-weight: bold;
+        }
+
+        #lives-board {
+            position: absolute;
+            top: 10px;
+            right: 10px;
+            font-size: 18px;
+            font-weight: bold;
+        }
+
+        /* Leaderboard */
+        #leaderboard-panel {
+            width: 300px;
+            display: none; /* Initially hidden until logged in */
+        }
+
+        h2 { margin-top: 0; text-align: center; color: var(--paddle-color); }
+        
+        ul { list-style: none; padding: 0; }
+        li {
+            display: flex;
+            justify-content: space-between;
+            padding: 10px;
+            border-bottom: 1px solid rgba(255,255,255,0.1);
+        }
+        li:nth-child(1) { color: #ffd700; font-weight: bold; }
+        li:nth-child(2) { color: #c0c0c0; }
+        li:nth-child(3) { color: #cd7f32; }
+
+        /* Modal */
+        #result-modal {
+            display: none;
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            background: rgba(0, 0, 0, 0.9);
+            padding: 40px;
+            border-radius: 20px;
+            text-align: center;
+            border: 2px solid var(--paddle-color);
+            z-index: 50;
+        }
+
+        .hidden { display: none !important; }
+    </style>
+</head>
+<body>
+
+    <!-- 로그인 화면 -->
+    <div id="login-screen">
+        <h1 style="font-size: 3rem; color: var(--paddle-color); text-shadow: 0 0 10px var(--paddle-color);">NEON BREAKER</h1>
+        <p>이름을 입력하고 시작하세요</p>
+        <input type="text" id="username" placeholder="닉네임 (최대 8자)" maxlength="8">
+        <button id="start-btn">게임 시작</button>
+    </div>
+
+    <div id="app-container">
+        <!-- 게임 영역 -->
+        <div id="game-wrapper" class="hidden">
+            <canvas id="gameCanvas" width="600" height="500"></canvas>
+            <div id="score-board">Score: 0</div>
+            <div id="lives-board">Lives: 3</div>
+            
+            <!-- 게임 결과 모달 -->
+            <div id="result-modal">
+                <h2 id="result-title">GAME OVER</h2>
+                <p id="result-score">최종 점수: 0</p>
+                <button id="restart-btn">다시 하기</button>
+            </div>
+        </div>
+
+        <!-- 순위표 -->
+        <div id="leaderboard-panel" class="panel hidden">
+            <h2>🏆 TOP 10 RANKING</h2>
+            <ul id="ranking-list">
+                <li>로딩중...</li>
+            </ul>
+        </div>
+    </div>
+
+    <!-- Firebase 및 게임 로직 -->
+    <script type="module">
+        // --------------------------------------------------------------
+        // 1. Firebase 설정 및 초기화
+        // --------------------------------------------------------------
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/9.22.0/firebase-app.js";
+        import { getDatabase, ref, push, onValue, query, orderByChild, limitToLast } from "https://www.gstatic.com/firebasejs/9.22.0/firebase-database.js";
+
+        // TODO: 아래 내용을 본인의 Firebase 설정으로 교체하세요.
+        const firebaseConfig = {
+             apiKey: "AIzaSyDRygufuIVeUSsHYDo7R4spVnLT-R2gNO4",
+  authDomain: "bbgame-94960.firebaseapp.com",
+  databaseURL: "https://bbgame-94960-default-rtdb.asia-southeast1.firebasedatabase.app",
+  projectId: "bbgame-94960",
+  storageBucket: "bbgame-94960.firebasestorage.app",
+  messagingSenderId: "929411014014",
+  appId: "1:929411014014:web:2792571c68074e856b272f",
+  measurementId: "G-H5V829HF7E"
+        };
+
+        let db;
+        try {
+            const app = initializeApp(firebaseConfig);
+            db = getDatabase(app);
+            console.log("Firebase Initialized");
+            listenToLeaderboard();
+        } catch (e) {
+            console.error("Firebase init error: ", e);
+            document.getElementById('ranking-list').innerHTML = "<li>DB 연결 실패 (Config 확인 필요)</li>";
+        }
+
+        // --------------------------------------------------------------
+        // 2. 전역 변수 및 상태 관리
+        // --------------------------------------------------------------
+        const canvas = document.getElementById("gameCanvas");
+        const ctx = canvas.getContext("2d");
+        
+        let currentUser = "";
+        let gameRunning = false;
+        let animationId;
+
+        // 게임 상태 변수
+        let score = 0;
+        let lives = 3;
+        
+        // 공 변수
+        const ballRadius = 8;
+        let x, y, dx, dy;
+        const speed = 4;
+
+        // 패들 변수
+        const paddleHeight = 12;
+        const paddleWidth = 85;
+        let paddleX;
+        let rightPressed = false;
+        let leftPressed = false;
+
+        // 벽돌 변수
+        const brickRowCount = 6;
+        const brickColumnCount = 7;
+        const brickWidth = 65;
+        const brickHeight = 20;
+        const brickPadding = 15;
+        const brickOffsetTop = 40;
+        const brickOffsetLeft = 25;
+        let bricks = [];
+
+        // 색상 팔레트
+        const brickColors = ["#e94560", "#ff9f1c", "#f1c40f", "#2ecc71", "#3498db", "#9b59b6"];
+
+        // --------------------------------------------------------------
+        // 3. Firebase 데이터베이스 로직
+        // --------------------------------------------------------------
+        function saveScore(name, score) {
+            if(!db) return;
+            const scoresRef = ref(db, 'scores');
+            push(scoresRef, {
+                name: name,
+                score: score,
+                timestamp: Date.now()
+            });
+        }
+
+        function listenToLeaderboard() {
+            if(!db) return;
+            const scoresRef = ref(db, 'scores');
+            // 점수 기준 오름차순 정렬 후 마지막 10개(상위 10개) 가져오기
+            const topScoresQuery = query(scoresRef, orderByChild('score'), limitToLast(10));
+
+            onValue(topScoresQuery, (snapshot) => {
+                const list = document.getElementById('ranking-list');
+                list.innerHTML = "";
+                
+                const data = [];
+                snapshot.forEach((childSnapshot) => {
+                    data.push(childSnapshot.val());
+                });
+
+                // 오름차순으로 오기 때문에 뒤집어서(내림차순) 표시
+                data.reverse().forEach((entry, index) => {
+                    const li = document.createElement('li');
+                    li.innerHTML = `
+                        <span>${index + 1}. ${entry.name}</span>
+                        <span>${entry.score}점</span>
+                    `;
+                    list.appendChild(li);
+                });
+
+                if (data.length === 0) {
+                    list.innerHTML = "<li>기록이 없습니다.</li>";
+                }
+            });
+        }
+
+        // --------------------------------------------------------------
+        // 4. 게임 로직 함수들
+        // --------------------------------------------------------------
+        
+        // 초기화
+        function initGame() {
+            x = canvas.width / 2;
+            y = canvas.height - 30;
+            dx = speed;
+            dy = -speed;
+            paddleX = (canvas.width - paddleWidth) / 2;
+            score = 0;
+            lives = 3;
+            rightPressed = false;
+            leftPressed = false;
+            
+            // 벽돌 생성
+            bricks = [];
+            for (let c = 0; c < brickColumnCount; c++) {
+                bricks[c] = [];
+                for (let r = 0; r < brickRowCount; r++) {
+                    bricks[c][r] = { x: 0, y: 0, status: 1, color: brickColors[r] };
+                }
+            }
+            
+            updateUI();
+            document.getElementById('result-modal').style.display = 'none';
+            gameRunning = true;
+            draw();
+        }
+
+        function resetBall() {
+            x = canvas.width / 2;
+            y = canvas.height - 30;
+            dx = speed;
+            dy = -speed;
+            paddleX = (canvas.width - paddleWidth) / 2;
+        }
+
+        // 이벤트 리스너
+        document.addEventListener("keydown", keyDownHandler, false);
+        document.addEventListener("keyup", keyUpHandler, false);
+
+        function keyDownHandler(e) {
+            if (e.key === "Right" || e.key === "ArrowRight") rightPressed = true;
+            else if (e.key === "Left" || e.key === "ArrowLeft") leftPressed = true;
+        }
+
+        function keyUpHandler(e) {
+            if (e.key === "Right" || e.key === "ArrowRight") rightPressed = false;
+            else if (e.key === "Left" || e.key === "ArrowLeft") leftPressed = false;
+        }
+
+        // 충돌 감지
+        function collisionDetection() {
+            for (let c = 0; c < brickColumnCount; c++) {
+                for (let r = 0; r < brickRowCount; r++) {
+                    const b = bricks[c][r];
+                    if (b.status === 1) {
+                        if (x > b.x && x < b.x + brickWidth && y > b.y && y < b.y + brickHeight) {
+                            dy = -dy;
+                            b.status = 0;
+                            score += 10;
+                            // 속도 약간 증가
+                            if(score % 50 === 0) {
+                                dx = dx > 0 ? dx + 0.2 : dx - 0.2;
+                                dy = dy > 0 ? dy + 0.2 : dy - 0.2;
+                            }
+                            
+                            // 승리 조건
+                            if (score === brickRowCount * brickColumnCount * 10) {
+                                endGame(true);
+                            }
+                            updateUI();
+                        }
+                    }
+                }
+            }
+        }
+
+        function updateUI() {
+            document.getElementById('score-board').innerText = `Score: ${score}`;
+            document.getElementById('lives-board').innerText = `Lives: ${lives}`;
+        }
+
+        function drawBall() {
+            ctx.beginPath();
+            ctx.arc(x, y, ballRadius, 0, Math.PI * 2);
+            ctx.fillStyle = "#ffffff";
+            ctx.fill();
+            ctx.shadowBlur = 10;
+            ctx.shadowColor = "#ffffff";
+            ctx.closePath();
+            ctx.shadowBlur = 0;
+        }
+
+        function drawPaddle() {
+            ctx.beginPath();
+            ctx.rect(paddleX, canvas.height - paddleHeight, paddleWidth, paddleHeight);
+            ctx.fillStyle = "#00fff5";
+            ctx.fill();
+            ctx.shadowBlur = 15;
+            ctx.shadowColor = "#00fff5";
+            ctx.closePath();
+            ctx.shadowBlur = 0;
+        }
+
+        function drawBricks() {
+            for (let c = 0; c < brickColumnCount; c++) {
+                for (let r = 0; r < brickRowCount; r++) {
+                    if (bricks[c][r].status === 1) {
+                        const brickX = (c * (brickWidth + brickPadding)) + brickOffsetLeft;
+                        const brickY = (r * (brickHeight + brickPadding)) + brickOffsetTop;
+                        bricks[c][r].x = brickX;
+                        bricks[c][r].y = brickY;
+                        
+                        ctx.beginPath();
+                        ctx.roundRect(brickX, brickY, brickWidth, brickHeight, 5);
+                        ctx.fillStyle = bricks[c][r].color;
+                        ctx.fill();
+                        ctx.closePath();
+                    }
+                }
+            }
+        }
+
+        function endGame(win) {
+            gameRunning = false;
+            cancelAnimationFrame(animationId);
+            
+            const modal = document.getElementById('result-modal');
+            const title = document.getElementById('result-title');
+            const resultScore = document.getElementById('result-score');
+            
+            if(win) {
+                title.innerText = "YOU WIN! 🎉";
+                title.style.color = "#2ecc71";
+            } else {
+                title.innerText = "GAME OVER 💀";
+                title.style.color = "#e94560";
+            }
+            
+            resultScore.innerText = `${currentUser}님의 최종 점수: ${score}`;
+            modal.style.display = 'block';
+            
+            saveScore(currentUser, score);
+        }
+
+        // 메인 게임 루프
+        function draw() {
+            if(!gameRunning) return;
+
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            
+            drawBricks();
+            drawBall();
+            drawPaddle();
+            collisionDetection();
+
+            // 공 이동 및 벽 충돌
+            if (x + dx > canvas.width - ballRadius || x + dx < ballRadius) {
+                dx = -dx;
+            }
+            
+            if (y + dy < ballRadius) {
+                dy = -dy;
+            } else if (y + dy > canvas.height - ballRadius) {
+                // 패들 충돌 확인
+                if (x > paddleX && x < paddleX + paddleWidth) {
+                    // 패들 어디에 맞았는지에 따라 반사각 조절 (재미 요소)
+                    let collidePoint = x - (paddleX + paddleWidth/2);
+                    collidePoint = collidePoint / (paddleWidth/2);
+                    
+                    // 각도 변경
+                    let angle = collidePoint * (Math.PI/3);
+                    let currentSpeed = Math.sqrt(dx*dx + dy*dy);
+                    
+                    dx = currentSpeed * Math.sin(angle);
+                    dy = -currentSpeed * Math.cos(angle);
+                } else {
+                    lives--;
+                    updateUI();
+                    if (!lives) {
+                        endGame(false);
+                        return;
+                    } else {
+                        resetBall();
+                    }
+                }
+            }
+
+            // 패들 이동
+            if (rightPressed && paddleX < canvas.width - paddleWidth) {
+                paddleX += 7;
+            } else if (leftPressed && paddleX > 0) {
+                paddleX -= 7;
+            }
+
+            x += dx;
+            y += dy;
+
+            animationId = requestAnimationFrame(draw);
+        }
+
+        // --------------------------------------------------------------
+        // 5. UI 인터랙션
+        // --------------------------------------------------------------
+        const startBtn = document.getElementById('start-btn');
+        const usernameInput = document.getElementById('username');
+        const loginScreen = document.getElementById('login-screen');
+        const gameWrapper = document.getElementById('game-wrapper');
+        const leaderboardPanel = document.getElementById('leaderboard-panel');
+        const restartBtn = document.getElementById('restart-btn');
+
+        startBtn.addEventListener('click', () => {
+            const name = usernameInput.value.trim();
+            if(name) {
+                currentUser = name;
+                loginScreen.classList.add('hidden');
+                gameWrapper.classList.remove('hidden');
+                leaderboardPanel.classList.remove('hidden');
+                leaderboardPanel.style.display = 'block';
+                initGame();
+            } else {
+                alert("이름을 입력해주세요!");
+            }
+        });
+
+        restartBtn.addEventListener('click', () => {
+            initGame();
+        });
+
+    </script>
+</body>
+</html>
